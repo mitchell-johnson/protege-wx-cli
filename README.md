@@ -1,0 +1,104 @@
+# protege-wx-cli
+
+A command-line client for the **ICT Protege WX** controller that speaks the same
+web-programming protocol the controller's built-in web interface uses — so you
+can read and program areas, inputs, outputs, doors, keypads, users, schedules
+and every other record from a terminal or a script, without the browser UI.
+
+> **Unofficial.** This is an independent project, not affiliated with or endorsed
+> by Integrated Control Technology. "Protege" is a trademark of its owner and is
+> used here only to describe compatibility. Use it **only on controllers you own
+> or are authorised to administer.** It requires a valid operator login — it is a
+> client, not an exploit, and bypasses nothing.
+
+> ⚠️ **It programs a live security/access-control system.** `list`/`get` are
+> read-only; `set` and the control commands change configuration and state.
+> Double-check record IDs before writing, and don't test destructive commands
+> casually on a production panel.
+
+## How it works
+
+The controller serves its web UI over HTTP and accepts commands as an
+AES-encrypted query string. Login is a SHA-1 challenge/response that never sends
+your password over the wire — only `SHA-1(password)` is computed locally, then
+combined with server-issued seeds to derive the AES session key. This client
+reimplements that exactly (see [Protocol](#protocol)).
+
+## Install
+
+```bash
+pip install -e .            # needs `cryptography`; `python-dotenv` optional
+```
+
+## Configure
+
+Credentials come from the environment (never the command line). Put them in a
+git-ignored `.env` (see `.env.example`):
+
+```
+WX_HOST=192.168.1.2
+WX_USER=operator
+WX_PASSWORD=your-password
+```
+
+## Usage
+
+```bash
+wxweb login                          # verify credentials / establish a session
+wxweb info                           # login + read-only probes (server time, licence…)
+wxweb list GXT_AREAS_TBL             # RecId → Name for a record table
+wxweb get  GXT_KEYPADS_TBL 1         # dump every field of one record
+wxweb set  GXT_INPUTS_TBL 1 Area1=16 ZoneType1=42   # read-modify-write fields
+wxweb raw  "Request&Type=System&SubType=LicenceLimits"   # escape hatch
+```
+
+`set` reads the record, applies your changes, and resubmits the full field set
+(matching the web UI's save), so partial edits are safe.
+
+## Record tables (common)
+
+| Table | Contents |
+|-------|----------|
+| `GXT_AREAS_TBL`      | Areas (arm/disarm partitions) |
+| `GXT_INPUTS_TBL`     | Inputs / zones — `Area1..Area4` + `ZoneType1..4` assign an input to areas |
+| `GXT_INPUTTYPES_TBL` | Zone types (Instant, Delay, 24 Hour, …) |
+| `GXT_OUTPUTS_TBL`    | Outputs (PGMs) |
+| `GXT_DOORS_TBL`      | Doors |
+| `GXT_KEYPADS_TBL`    | Keypads — `DefaultDisplayLineOne/Two`, `AreaThisLCDBelongsTo` |
+| `GXT_USERS_TBL`      | Users |
+| `GXT_ACCESSLEVELS_TBL` | Access levels |
+| `GXT_SCHEDULES_TBL`  | Schedules |
+
+`list` any table, then `get` a record to discover its exact field names.
+
+## Protocol
+
+Transport: HTTP `GET /PRT_CTRL_DIN_ISAPI.dll?<query>`.
+
+**Login** (challenge/response, plaintext GETs):
+1. Client picks a random 32-hex `SESSID` (also sent as a cookie).
+2. `Command&Type=Session&SubType=InitSession&SessionID=<SESSID>` → `seed0`.
+3. `CheckPassword` with
+   `Name = SHA1(xor(user_lower, seed0+1))`,
+   `Password = SHA1(xor(SHA1(pw), seed0))` → `seed1` (or `FAIL[:lockout]`).
+4. `WXKey = SHA1(xor(SHA1(pw), seed1)).upper[:16]` — the AES-128 key.
+
+**Commands** (encrypted): the query string is
+`SESSID + HEX( IV(16 random) || AES128-CBC( PKCS7(payload + "&Sequence=") ) )`,
+keyed by `WXKey`. Responses are `HEX( IV || AES128-CBC( PKCS7(plaintext) ) )`.
+
+**Record verbs** (SubType = table name):
+- List:   `Request&Type=List&SubType=<TBL>&str=<search>` → `id=name&id=name…`
+- Detail: `Request&Type=Detail&SubType=<TBL>&RecId=<id>` → `field=value&…`
+- Submit: `Command&Type=Submit&SubType=<TBL>&<fields…>&action=update&RecId=<id>` → `OK`
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest -q                   # offline crypto + client tests (no panel needed)
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
