@@ -127,6 +127,21 @@ class WXClient:
         except ValueError as exc:
             raise WXError(f"could not decrypt response ({exc}); raw={resp[:80]!r}") from exc
 
+    def query_plain(self, payload: str) -> str:
+        """Send a command WITHOUT AES encryption and return the raw plaintext reply.
+
+        A few commands are handled by the panel unencrypted even after login —
+        notably `ServerTime` (the web UI sends it with encryption off). The
+        SESSID cookie still identifies the session. No `&Sequence=` is appended.
+        """
+        if not self.sessid:
+            raise SessionError("no session")
+        resp = self._get(payload)
+        if resp.startswith("<invalid session>"):
+            self.wxkey = None
+            raise SessionError(resp)
+        return resp
+
     def logout(self) -> None:
         if self.logged_in:
             try:
@@ -174,6 +189,17 @@ class WXClient:
         resp = self.submit_record(table, recid, rec, action="update")
         if resp != "OK":
             raise WXError(f"save to {table} RecId={recid} failed: {resp!r}")
+        return resp
+
+    def create_record(self, table: str, fields: dict) -> str:
+        """Insert a new record (Command&Type=Submit with action=insert, empty RecId)."""
+        return self.submit_record(table, "", fields, action="insert")
+
+    def delete_record(self, table: str, recid) -> str:
+        """Delete a record. (Command&Type=Delete) Raises unless the panel replies OK."""
+        resp = self.query(f"Command&Type=Delete&SubType={table}&RecId={recid}")
+        if resp != "OK":
+            raise WXError(f"delete {table} RecId={recid} failed: {resp!r}")
         return resp
 
 

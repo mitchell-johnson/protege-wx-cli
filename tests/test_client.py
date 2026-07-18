@@ -86,6 +86,26 @@ def test_update_fields_raises_on_non_ok():
         c.update_fields("GXT_INPUTS_TBL", 1, {"Name": "Zone1b"})
 
 
+def test_delete_record_sends_delete_and_requires_ok():
+    c = _StubClient([_encrypt_reply("OK")])
+    assert c.delete_record("GXT_KEYPADS_TBL", 3) == "OK"
+    assert _decrypt_sent(c, 0) == "Command&Type=Delete&SubType=GXT_KEYPADS_TBL&RecId=3&Sequence="
+
+
+def test_delete_record_raises_on_non_ok():
+    c = _StubClient([_encrypt_reply("FAIL")])
+    with pytest.raises(Exception):
+        c.delete_record("GXT_KEYPADS_TBL", 3)
+
+
+def test_create_record_uses_insert_action_and_empty_recid():
+    c = _StubClient([_encrypt_reply("OK")])
+    c.create_record("GXT_AREAS_TBL", {"Name": "New Area"})
+    submit = _decrypt_sent(c, 0)
+    assert submit.startswith("Command&Type=Submit&SubType=GXT_AREAS_TBL")
+    assert "action=insert" in submit and "RecId=" in submit
+
+
 def _decrypt_sent(client, i):
     q = client.sent[i]
     body = q[len(client.sessid):] if q.startswith(client.sessid) else q

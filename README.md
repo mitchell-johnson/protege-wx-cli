@@ -43,13 +43,44 @@ WX_PASSWORD=your-password
 
 ## Usage
 
+Tables accept short aliases (`areas`, `keypads`, `inputs`, `outputs`, `doors`,
+`users`, …) or the full `GXT_*_TBL` name. Write and control commands prompt for
+confirmation unless you pass `-y`/`--yes`, and refuse to run non-interactively
+without it.
+
+**Read (safe):**
 ```bash
-wxweb login                          # verify credentials / establish a session
-wxweb info                           # login + read-only probes (server time, licence…)
-wxweb list GXT_AREAS_TBL             # RecId → Name for a record table
-wxweb get  GXT_KEYPADS_TBL 1         # dump every field of one record
-wxweb set  GXT_INPUTS_TBL 1 Area1=16 ZoneType1=42   # read-modify-write fields
-wxweb raw  "Request&Type=System&SubType=LicenceLimits"   # escape hatch
+wxweb login                       # verify credentials
+wxweb info                        # session summary (time, licence, troubles)
+wxweb tables                      # every record table: page, name, pk, flags
+wxweb list areas                  # RecId → Name for a table
+wxweb get keypads 1               # dump one record's fields
+wxweb status areas                # live decoded status (areas/doors/inputs/outputs/…)
+wxweb health                      # controller health values + active troubles
+wxweb licence                     # licensed maximums
+wxweb modules --typed             # connected hardware modules
+wxweb events latest               # event log
+wxweb operators                   # list operators
+wxweb raw "Request&Type=System&SubType=LicenceLimits"   # escape hatch
+```
+
+**Write config (confirmed):**
+```bash
+wxweb set inputs 1 Area1=16 ZoneType1=42   # read-modify-write (resubmits full record)
+wxweb create areas Name="New Area"
+wxweb delete keypads 5
+```
+
+**Control a live system (confirmed):**
+```bash
+wxweb arm 16 away        # arm modes: away | home/stay | night/instant | force | force_instant
+wxweb disarm 16
+wxweb silence 16         # silence a sounding alarm
+wxweb lock 1 ; wxweb unlock 1
+wxweb output 112 on ; wxweb output 112 off ; wxweb output 112 30   # on / off / on-for-30s
+wxweb bypass 3 [--permanent] ; wxweb unbypass 3
+wxweb control doors 1 unlock_latched   # generic: any object/verb from the command tables
+wxweb -y arm 16 away     # skip the confirmation prompt
 ```
 
 `set` reads the record, applies your changes, and resubmits the full field set
