@@ -16,6 +16,8 @@ system and prompt for confirmation unless you pass -y/--yes.
 from __future__ import annotations
 
 import argparse
+import datetime
+import json
 import logging
 import os
 import sys
@@ -26,6 +28,7 @@ except ImportError:  # dotenv is optional
     def load_dotenv(*_a, **_k):  # type: ignore
         return False
 
+from . import backup as backup_mod
 from . import catalog, control, status, system
 from .client import WXClient, AuthError, WXError
 
@@ -329,6 +332,69 @@ def cmd_operators(args) -> int:
     return 0
 
 
+# ─── backup / restore ───
+
+def cmd_backup(args) -> int:
+    c = _client_from_env(); c.login()
+    print(f"reading config from {c.host} …")
+    data = backup_mod.backup_config(c, include_sensitive=not args.no_sensitive)
+    n_tables, n_records = backup_mod.summarize(data)
+    out = {
+        "_meta": {
+            "tool": "wxweb backup",
+            "host": c.host,
+            "created": datetime.datetime.now().isoformat(timespec="seconds"),
+            "tables": n_tables,
+            "records": n_records,
+            "sensitive": (not args.no_sensitive),
+            "note": ("Contains configuration for this controller. If 'sensitive' "
+                     "is true this includes user PINs and card numbers — keep it secret."),
+        },
+        **data,
+    }
+    with open(args.file, "w") as f:
+        json.dump(out, f, indent=2, sort_keys=True)
+    print(f"wrote {n_records} records across {n_tables} tables to {args.file}")
+    if not args.no_sensitive:
+        print("NOTE: this file contains user PINs / card numbers — keep it secure "
+              "(use --no-sensitive to omit the users table).")
+    return 0
+
+
+def cmd_restore(args) -> int:
+    with open(args.file) as f:
+        data = json.load(f)
+    tables = args.table or None
+    if tables:
+        for t in tables:
+            catalog.table_info(t)  # validate names up front
+    c = _client_from_env(); c.login()
+
+    # Always compute the diff first (a dry-run pass) so we can show the user
+    # exactly what would change before writing anything.
+    preview = backup_mod.restore_config(c, data, tables=tables, dry_run=True, force=args.force)
+    changes = [r for r in preview if r["status"] in ("would-update", "missing")]
+    if not changes:
+        print("nothing to restore — panel already matches the backup"); return 0
+    print(f"{len(changes)} record(s) would change:")
+    for r in changes[:50]:
+        print(f"  {r['status']:12} {r['table']} RecId={r['recid']}  fields={r['changed']}")
+    if len(changes) > 50:
+        print(f"  … and {len(changes) - 50} more")
+    if args.dry_run:
+        return 0
+    if not _confirm(f"Apply {len(changes)} change(s) to {c.host}", args):
+        print("aborted"); return 1
+
+    results = backup_mod.restore_config(c, data, tables=tables, force=args.force)
+    updated = [r for r in results if r["status"] == "updated"]
+    failed = [r for r in results if r["status"] == "failed"]
+    print(f"\nupdated {len(updated)} record(s); {len(failed)} failed")
+    for r in failed:
+        print(f"  FAILED {r['table']} RecId={r['recid']}: {r.get('error')}")
+    return 1 if failed else 0
+
+
 # ─── parser ───
 
 def build_parser() -> argparse.ArgumentParser:
@@ -390,6 +456,17 @@ def build_parser() -> argparse.ArgumentParser:
     ev = add("events", cmd_events, "read the event log")
     ev.add_argument("which", nargs="?", default="latest", choices=["latest", "update", "previous"])
     add("operators", cmd_operators, "list operators")
+
+    bk = add("backup", cmd_backup, "read the whole config to a JSON file")
+    bk.add_argument("file")
+    bk.add_argument("--no-sensitive", action="store_true",
+                    help="omit the users table (PINs/cards) from the backup")
+
+    rs = add("restore", cmd_restore, "apply a JSON backup (only writes records that differ)")
+    rs.add_argument("file")
+    rs.add_argument("--table", action="append", help="restore only this table (repeatable)")
+    rs.add_argument("--dry-run", action="store_true", help="show what would change, write nothing")
+    rs.add_argument("--force", action="store_true", help="rewrite every record, not just diffs")
 
     return p
 

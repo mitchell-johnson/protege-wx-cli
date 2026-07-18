@@ -71,6 +71,18 @@ wxweb create areas Name="New Area"
 wxweb delete keypads 5
 ```
 
+**Backup / restore:**
+```bash
+wxweb backup config.json               # dump the whole config to JSON (read-only)
+wxweb backup config.json --no-sensitive   # omit the users table (PINs/cards)
+wxweb restore config.json --dry-run    # show what differs, write nothing
+wxweb restore config.json              # apply — only writes records that differ (confirmed)
+wxweb restore config.json --table GXT_AREAS_TBL   # restore just one table
+```
+Restore compares each record against the panel and only writes the ones that
+changed, so re-applying an unchanged backup is a no-op. A full backup contains
+**user PINs and card numbers** — keep the file secret (or use `--no-sensitive`).
+
 **Control a live system (confirmed):**
 ```bash
 wxweb arm 16 away        # arm modes: away | home/stay | night/instant | force | force_instant
